@@ -733,24 +733,20 @@ body.resizing-row * {
   display: flex;
   align-items: center;
   gap: 4px;
+  /* 撑满 38px 的标签栏：滚动条会占掉容器高度、把标签底部切掉，
+     所以这里彻底隐藏滚动条，改用左右按钮 + 滚轮 / 触控板滚动 */
+  height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   min-width: 0;
   flex: 1 1 auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
-  padding-bottom: 1px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 .req-tabs-scroll::-webkit-scrollbar {
-  height: 4px;
-}
-.req-tabs-scroll::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border: none;
-  border-radius: 4px;
-}
-.req-tabs-scroll::-webkit-scrollbar-track {
-  background: transparent;
+  width: 0;
+  height: 0;
+  display: none;
 }
 .tab-scroll-btn {
   width: 22px;
@@ -2983,6 +2979,70 @@ body.resizing-row * {
   gap: 14px;
   margin-bottom: 12px;
 }
+.update-changelog {
+  display: flex;
+  flex-direction: column;
+  min-height: 132px;
+}
+.update-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.update-error .help {
+  color: var(--danger);
+}
+/* 加载骨架：切换标签后先把列表轮廓画出来，避免内容区高度突然跳变 */
+.release-list.skeleton {
+  display: flex;
+  flex-direction: column;
+}
+.release-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.release-skeleton-row:last-child {
+  border-bottom: none;
+}
+.sk-line {
+  display: block;
+  height: 9px;
+  border-radius: 5px;
+  background: linear-gradient(
+    90deg,
+    var(--bg-elev-3) 25%,
+    var(--bg-hover) 37%,
+    var(--bg-elev-3) 63%
+  );
+  background-size: 400% 100%;
+  animation: sk-shimmer 1.4s ease infinite;
+}
+.sk-tag {
+  width: 96px;
+  flex: 0 0 auto;
+}
+.sk-date {
+  width: 168px;
+  flex: 0 0 auto;
+  opacity: 0.75;
+}
+@keyframes sk-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk-line {
+    animation: none;
+  }
+}
 .changelog-title {
   font-size: 15px;
   font-weight: 650;
@@ -3005,6 +3065,8 @@ body.resizing-row * {
   border-radius: 10px;
   overflow: hidden auto;
   max-height: 420px;
+  /* 不让 dialog-body 的 flex 挤压列表，避免骨架/列表内部再多出一层滚动条 */
+  flex: 0 0 auto;
 }
 .release-card {
   border-bottom: 1px solid var(--border-soft);

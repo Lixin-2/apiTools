@@ -588,8 +588,18 @@ fn stop_load_test() {
 /// 依次尝试：release 附带的 releases.json（CDN，含更新说明）
 /// → releases.atom（无限流，只有版本号和日期）→ GitHub API（有限流）。
 /// 放在 Rust 侧是为了绕开 WebView 的跨域限制。
+///
+/// 必须走 spawn_blocking：同步命令在 Tauri 里跑在主线程上，
+/// 这里的网络请求会把整个界面卡住（表现为点「更新日志」后卡顿一下）。
 #[tauri::command]
-fn fetch_releases() -> Result<Value, String> {
+async fn fetch_releases() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(fetch_releases_blocking)
+        .await
+        .map_err(|err| format!("获取版本列表失败：{err}"))?
+}
+
+/// 阻塞版实现，只允许在后台线程里调用。
+fn fetch_releases_blocking() -> Result<Value, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_secs(8))
         .build();

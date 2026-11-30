@@ -112,7 +112,7 @@ export default function UpdateCenter({
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
-  const autoLoadedRef = React.useRef(false);
+  const requestedRef = React.useRef(false);
 
   const loadReleases = React.useCallback(async () => {
     setLoading(true);
@@ -130,11 +130,13 @@ export default function UpdateCenter({
   }, []);
 
   React.useEffect(() => {
-    if (tab === 'changelog' && !autoLoadedRef.current) {
-      autoLoadedRef.current = true;
-      void loadReleases();
-    }
+    if (tab !== 'changelog' || requestedRef.current) return;
+    requestedRef.current = true;
+    void loadReleases();
   }, [tab, loadReleases]);
+
+  // 切到「更新日志」的同一次渲染就开始显示加载态，不用等 effect 跑完再空一帧
+  const pending = loading || (tab === 'changelog' && releases === null && !error);
 
   const toggle = (tag: string) => {
     setExpanded((prev) => {
@@ -259,16 +261,31 @@ export default function UpdateCenter({
             回退到旧版本前请先备份数据，旧版本可能无法读取新版本创建的数据。
           </p>
 
-          {loading && (
-            <p className="update-line">
-              正在加载版本列表… <span className="update-spinner" />
-            </p>
+          {pending && (
+            <>
+              <p className="update-line">
+                正在加载版本列表… <span className="update-spinner" />
+              </p>
+              <div className="release-list skeleton" aria-hidden>
+                {[0, 1, 2].map((row) => (
+                  <div className="release-skeleton-row" key={row}>
+                    <span className="sk-line sk-tag" />
+                    <span className="sk-line sk-date" />
+                  </div>
+                ))}
+              </div>
+            </>
           )}
 
           {error && (
-            <p className="help" style={{ color: 'var(--danger)' }}>
-              加载失败：{error}。可以点左下角「打开下载页」在浏览器里查看全部版本。
-            </p>
+            <div className="update-error">
+              <p className="help">
+                加载失败：{error}。可以点左下角「打开下载页」在浏览器里查看全部版本。
+              </p>
+              <button className="chip-button" onClick={() => void loadReleases()}>
+                重试
+              </button>
+            </div>
           )}
 
           {releases && releases.length > 0 && (

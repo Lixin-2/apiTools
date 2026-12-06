@@ -25,6 +25,26 @@ function formatDate(value: string) {
   return date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
+/** 下载进度：拿得到总大小就显示百分比，拿不到就让进度条自己滚，别只剩数字在跳 */
+function DownloadProgress({ state }: { state: Extract<UpdateState, { status: 'downloading' }> }) {
+  const total = state.total ?? 0;
+  const determinate = total > 0 && state.percent > 0;
+  return (
+    <>
+      <p className="update-line">
+        正在下载 {state.version}
+        {determinate ? ` · ${state.percent}%` : ''}
+        {state.downloaded ? ` · 已下载 ${formatBytes(state.downloaded)}` : ''}
+        {determinate ? ` / ${formatBytes(total)}` : ''}
+      </p>
+      <div className={`update-bar ${determinate ? '' : 'indeterminate'}`}>
+        <span style={determinate ? { width: `${state.percent}%` } : undefined} />
+      </div>
+      <p className="help">下载完成后会自动重启应用。</p>
+    </>
+  );
+}
+
 /** 极简 markdown：只处理标题、列表、粗体、行内代码和链接，够渲染 release notes */
 function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
@@ -207,20 +227,7 @@ export default function UpdateCenter({
             </>
           )}
 
-          {state.status === 'downloading' && (
-            <>
-              <p className="update-line">
-                正在下载 {state.version}
-                {state.total ? ` · ${state.percent}%` : ''}
-                {state.downloaded ? ` · ${formatBytes(state.downloaded)}` : ''}
-                {state.total ? ` / ${formatBytes(state.total)}` : ''}
-              </p>
-              <div className={`update-bar ${state.total ? '' : 'indeterminate'}`}>
-                <span style={state.total ? { width: `${state.percent}%` } : undefined} />
-              </div>
-              <p className="help">下载完成后会自动重启应用。</p>
-            </>
-          )}
+          {state.status === 'downloading' && <DownloadProgress state={state} />}
 
           {state.status === 'ready' && <p className="update-line">安装完成，应用即将重启…</p>}
 

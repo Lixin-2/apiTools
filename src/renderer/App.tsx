@@ -1179,8 +1179,18 @@ export default function App() {
           </button>
         </div>
         {updateState.status === 'downloading' && (
-          <div className={`top-progress ${updateState.total ? '' : 'indeterminate'}`}>
-            <span style={updateState.total ? { width: `${updateState.percent}%` } : undefined} />
+          <div
+            className={`top-progress ${
+              updateState.total && updateState.percent > 0 ? '' : 'indeterminate'
+            }`}
+          >
+            <span
+              style={
+                updateState.total && updateState.percent > 0
+                  ? { width: `${updateState.percent}%` }
+                  : undefined
+              }
+            />
           </div>
         )}
       </header>

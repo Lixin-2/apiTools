@@ -1457,11 +1457,13 @@ body.resizing-row * {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
-.code-editor .cm-editor {
-  height: 100%;
-}
-.code-editor .cm-editor.cm-focused {
-  outline: none;
+.code-editor > .ace_editor {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  line-height: 1.7;
 }
 .body-editor .code-editor {
   flex: 1 1 auto;
@@ -2567,65 +2569,186 @@ body.resizing-row * {
 .code-editor {
   position: relative;
 }
-.cm-search-bar {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  z-index: 6;
+
+/* Ace 内置查找框：跟随应用配色 */
+.ace-apitools .ace_search {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-soft);
+  padding: 6px 30px 6px 8px;
+  right: 14px !important;
+  top: 8px !important;
+  max-width: min(320px, calc(100% - 28px));
+  font-family: var(--font-sans);
+  color: var(--text);
+}
+.ace-apitools .ace_search_form,
+.ace-apitools .ace_replace_form {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 5px 0 9px;
-  border-radius: 8px;
+  border: none;
+  background: transparent;
+}
+.ace-apitools .ace_search_field {
+  height: 28px;
+  min-width: 148px;
   border: 1px solid var(--border);
-  background: var(--bg-elev);
-  box-shadow: var(--shadow-soft);
+  border-radius: 8px;
+  background: var(--bg-input);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  padding: 0 9px;
+}
+.ace-apitools .ace_search_field:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.ace-apitools .ace_search_field::placeholder {
   color: var(--text-faint);
 }
-.cm-search-bar input {
-  width: 172px;
-  height: 100%;
-  border: none;
-  outline: none;
-  background: transparent;
+.ace-apitools .ace_searchbtn,
+.ace-apitools .ace_replacebtn {
+  height: 28px;
+  min-width: 26px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  font-family: var(--font-sans);
   font-size: 12px;
+  padding: 0 6px;
+}
+.ace-apitools .ace_searchbtn:hover,
+.ace-apitools .ace_replacebtn:hover {
+  background: var(--bg-elev-3);
+  border-color: var(--border-strong);
   color: var(--text);
 }
-.cm-search-bar input::placeholder {
-  color: var(--text-faint);
+.ace-apitools .ace_searchbtn.prev,
+.ace-apitools .ace_searchbtn.next {
+  padding: 0;
 }
-.cm-search-count {
-  min-width: 36px;
-  text-align: right;
+.ace-apitools .ace_search_counter {
+  color: var(--text-faint);
+  font-family: var(--font-sans);
   font-size: 10.5px;
-  color: var(--text-faint);
   font-variant-numeric: tabular-nums;
+  padding: 4px 2px 0;
 }
-.cm-search-btn {
-  width: 20px;
-  height: 20px;
-  flex: 0 0 20px;
-  border-radius: 5px;
+.ace-apitools .ace_search_options {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-soft);
+  background: transparent;
+  text-align: left;
+}
+/* 正则 / 大小写 / 整词 / 选区这几个开关用得少，收起来保持干净 */
+.ace-apitools .ace_search_options .ace_button {
+  display: none;
+}
+.ace-apitools .ace_searchbtn_close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 18px;
+  height: 18px;
   display: grid;
   place-items: center;
-  color: var(--text-dim);
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
 }
-.cm-search-btn:hover:not(:disabled) {
+.ace-apitools .ace_searchbtn_close::before {
+  content: "×";
+  font-size: 14px;
+  line-height: 1;
+}
+.ace-apitools .ace_searchbtn_close:hover {
   background: var(--bg-elev-2);
   color: var(--text);
 }
-.cm-search-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
+/* ---------------------------- ace theme tokens ---------------------------- */
+
+.ace-apitools .ace_gutter {
+  background: transparent;
+  color: var(--text-faint);
+  border-right: none;
 }
-.cm-find-match {
-  background: color-mix(in srgb, var(--warning) 38%, transparent);
-  border-radius: 2px;
+.ace-apitools .ace_gutter-cell {
+  padding-left: 6px;
+  padding-right: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  opacity: 0.62;
 }
-.cm-find-current {
-  background: color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: 2px;
+.ace-apitools .ace_gutter-active-line {
+  background: transparent;
+  color: var(--text-dim);
+  opacity: 1;
+}
+.ace-apitools .ace_marker-layer .ace_active-line {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.ace-apitools .ace_marker-layer .ace_selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.ace-apitools .ace_selected-word {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.ace-apitools .ace_cursor {
+  color: var(--text);
+  border-left-color: var(--text);
+}
+.ace-apitools .ace_fold-widget {
+  color: var(--text-faint);
+}
+.ace-apitools .ace_fold {
+  background: var(--bg-elev-3);
+  border-color: var(--border);
+  color: var(--text-dim);
+}
+.ace-apitools .ace_string {
+  color: var(--json-string);
+}
+.ace-apitools .ace_constant.ace_numeric {
+  color: var(--json-number);
+}
+.ace-apitools .ace_constant.ace_language {
+  color: var(--json-bool);
+}
+.ace-apitools .ace_variable,
+.ace-apitools .ace_entity.ace_name.ace_tag {
+  color: var(--json-key);
+}
+.ace-apitools .ace_paren,
+.ace-apitools .ace_punctuation {
+  color: var(--text-faint);
+}
+.ace-apitools .ace_search {
+  border-radius: 9px;
+}
+
+.code-placeholder {
+  position: absolute;
+  top: 10px;
+  left: 44px;
+  right: 12px;
+  z-index: 1;
+  pointer-events: none;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
 }
 
 /* ------------------------------- context menu ------------------------------ */

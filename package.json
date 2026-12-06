@@ -1,7 +1,7 @@
 {
   "name": "apitools",
   "private": true,
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "本地优先的 API 调试台：接口调试、环境管理、压测与 MCP Agent 一体化",
   "type": "module",
   "scripts": {
@@ -17,14 +17,10 @@
     "dist:win": "npm run build:mcp && tauri build --target x86_64-pc-windows-msvc"
   },
   "dependencies": {
-    "@codemirror/lang-json": "^6.0.2",
-    "@codemirror/language": "^6.13.1",
-    "@codemirror/search": "^6.7.2",
-    "@lezer/highlight": "^1.2.5",
     "@tauri-apps/api": "^2.10.1",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
-    "codemirror": "^6.0.2"
+    "ace-builds": "^1.45.2"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.10.1",

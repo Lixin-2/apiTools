@@ -6,7 +6,6 @@ import {
   EditorView,
   keymap,
   placeholder as placeholderExt,
-  type ViewUpdate,
 } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { json } from '@codemirror/lang-json';
@@ -234,7 +233,6 @@ export default function CodeEditor({
           placeholder ? placeholderExt(placeholder) : [],
           EditorView.updateListener.of((update) => {
             if (update.docChanged) onChangeRef.current?.(update.state.doc.toString());
-            keepScrollOnPointerSelect(update);
           }),
         ],
       }),
@@ -277,11 +275,13 @@ export default function CodeEditor({
     const timer = window.setTimeout(settle, 120);
     const observer = new ResizeObserver(() => view.requestMeasure());
     observer.observe(host);
+    const disposeClickGuard = installClickGuard(view);
 
     return () => {
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
       observer.disconnect();
+      disposeClickGuard();
       if (actionsRef) actionsRef.current = null;
       view.destroy();
       viewRef.current = null;
@@ -391,27 +391,61 @@ function ensureSyntaxTreeSafe(view: EditorView) {
 }
 
 /**
- * 点击文本只应该移动光标，不应该改变滚动位置。
- * CodeMirror 计算滚动锚点时用的是上一次测量到的偏移量，拖动滚动条后紧接着点一下，
- * 它会按旧偏移量把视图拽回拖动前的位置（表现就是「一点就跳回去」）。
- * 这里在选区落在可视区内、且事务本身没要求滚动时，把滚动位置还回去。
+ * 点击（按下与抬起之间基本没移动）应该只放一个光标，不应该改滚动位置，也不该变成选区。
+ * 但 CodeMirror 在长文档里拖动滚动条后再点击，坐标会按上一次测量的位置去换算，
+ * 结果光标被带到别处、甚至从旧位置拉出一个选区。这里在指针层面兜底：
+ * 记录按下瞬间的位置和滚动偏移，抬起时若判定为「点击」就把两者还原。
  */
-function keepScrollOnPointerSelect(update: ViewUpdate) {
-  if (!update.selectionSet || update.docChanged) return;
-  if (update.transactions.some((transaction) => transaction.scrollIntoView)) return;
-  const view = update.view;
-  const selection = update.state.selection.main;
-  // 只处理「单点一下放置光标」：拖选时浏览器会在边缘自动滚动，不能干预
-  if (!selection.empty) return;
-  const head = selection.head;
-  if (head < view.viewport.from || head > view.viewport.to) return;
+function installClickGuard(view: EditorView) {
   const scroller = view.scrollDOM;
-  const top = scroller.scrollTop;
-  const left = scroller.scrollLeft;
-  const restore = () => {
-    if (Math.abs(scroller.scrollTop - top) > 1) scroller.scrollTop = top;
-    if (Math.abs(scroller.scrollLeft - left) > 1) scroller.scrollLeft = left;
+  let origin: { x: number; y: number; top: number; left: number; pos: number } | null = null;
+
+  const onMouseDown = (event: MouseEvent) => {
+    // 只接管单次左键点击：双击/三击选词、shift/alt 扩选都不动
+    if (event.button !== 0 || event.detail > 1 || event.shiftKey || event.altKey) {
+      origin = null;
+      return;
+    }
+    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+    origin =
+      pos == null
+        ? null
+        : {
+            x: event.clientX,
+            y: event.clientY,
+            top: scroller.scrollTop,
+            left: scroller.scrollLeft,
+            pos,
+          };
   };
-  requestAnimationFrame(restore);
-  window.setTimeout(restore, 70);
+
+  const onMouseUp = (event: MouseEvent) => {
+    const start = origin;
+    origin = null;
+    if (!start || event.button !== 0) return;
+    // 移动超过几个像素就是拖选或拖拽，交给 CodeMirror 自己处理
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
+
+    const restore = () => {
+      if (Math.abs(scroller.scrollTop - start.top) > 1) scroller.scrollTop = start.top;
+      if (Math.abs(scroller.scrollLeft - start.left) > 1) scroller.scrollLeft = start.left;
+      const selection = view.state.selection.main;
+      if (!selection.empty || selection.head !== start.pos) {
+        view.dispatch({ selection: { anchor: start.pos } });
+      }
+    };
+
+    // CodeMirror 的选区同步、滚动校正可能落在这一帧或稍后，多做几次幂等还原
+    restore();
+    requestAnimationFrame(restore);
+    window.setTimeout(restore, 60);
+  };
+
+  // 用捕获阶段：必须在 CodeMirror 自己的 mousedown 之前记下「点击前」的滚动位置和坐标位置
+  view.contentDOM.addEventListener('mousedown', onMouseDown, true);
+  window.addEventListener('mouseup', onMouseUp, true);
+  return () => {
+    view.contentDOM.removeEventListener('mousedown', onMouseDown, true);
+    window.removeEventListener('mouseup', onMouseUp, true);
+  };
 }

@@ -7,9 +7,10 @@ import { useContextMenu } from './ContextMenu';
 interface Props {
   response: SendResponse | null;
   sending: boolean;
+  onStop?: () => void;
 }
 
-function ResponseView({ response, sending }: Props) {
+function ResponseView({ response, sending, onStop }: Props) {
   const [tab, setTab] = React.useState<'body' | 'headers' | 'raw'>('body');
   const [savedPath, setSavedPath] = React.useState('');
   const editorActions = React.useRef<EditorActions | null>(null);
@@ -57,6 +58,16 @@ function ResponseView({ response, sending }: Props) {
         </div>
         <div className="response-placeholder">
           <span className="spinner" style={{ borderColor: 'rgba(124,92,255,.3)', borderTopColor: '#7c5cff' }} />
+          {onStop && (
+            <button
+              className="chip-button stop-send"
+              onClick={onStop}
+              title="停止这次请求（不再等待响应）"
+            >
+              <span className="stop-square" aria-hidden />
+              停止
+            </button>
+          )}
         </div>
       </div>
     );

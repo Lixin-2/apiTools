@@ -6,9 +6,14 @@ use apitools_core::{csv_vars, exporters, http_client, importers, load_test, mode
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+
+/// 当前正在手动发送的请求：请求 id → 取消标记。
+/// 同一时间可能有两个标签页各发一个请求，所以按 id 记录，只取消匹配的那一个。
+static SEND_CANCELS: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
 
 #[derive(Clone)]
 struct RestInfo {
@@ -387,6 +392,18 @@ async fn send_request(payload: Value) -> Result<Value, String> {
         .unwrap_or_default()
         .to_string();
     let timeout = payload.get("timeoutMs").and_then(|v| v.as_u64());
+    let request_id = payload
+        .get("requestId")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let cancel = Arc::new(AtomicBool::new(false));
+    if !request_id.is_empty() {
+        if let Ok(mut slots) = SEND_CANCELS.lock() {
+            slots.retain(|(id, _)| id != &request_id);
+            slots.push((request_id.clone(), cancel.clone()));
+        }
+    }
     let parts: Vec<http_client::FormPart> = payload
         .get("formFields")
         .and_then(|value| serde_json::from_value::<Vec<FormField>>(value.clone()).ok())
@@ -415,14 +432,36 @@ async fn send_request(payload: Value) -> Result<Value, String> {
 
     let response = tauri::async_runtime::spawn_blocking(move || {
         if parts.is_empty() {
-            http_client::execute(&method, &url, &headers, Some(&body), timeout)
+            http_client::execute_cancellable(&method, &url, &headers, Some(&body), timeout, &cancel)
         } else {
-            http_client::execute_multipart(&method, &url, &headers, &parts, timeout)
+            http_client::execute_multipart_cancellable(
+                &method, &url, &headers, &parts, timeout, &cancel,
+            )
         }
     })
     .await
     .map_err(|e| e.to_string())?;
+    if !request_id.is_empty() {
+        if let Ok(mut slots) = SEND_CANCELS.lock() {
+            slots.retain(|(id, _)| id != &request_id);
+        }
+    }
     serde_json::to_value(response).map_err(|e| e.to_string())
+}
+
+/// 停止一次手动发送：只对仍在进行中的那个请求生效
+#[tauri::command]
+fn cancel_send(request_id: String) -> bool {
+    let Ok(slots) = SEND_CANCELS.lock() else {
+        return false;
+    };
+    match slots.iter().find(|(id, _)| id == &request_id) {
+        Some((_, flag)) => {
+            flag.store(true, Ordering::SeqCst);
+            true
+        }
+        None => false,
+    }
 }
 
 /// 保存响应内容（二进制来自临时文件，文本直接写入），弹出保存对话框
@@ -1064,6 +1103,7 @@ fn main() {
             delete_request,
             get_request,
             send_request,
+            cancel_send,
             start_load_test,
             stop_load_test,
             inspect_body_pool,

@@ -71,7 +71,10 @@ export interface ApiToolsApi {
     body?: string;
     formFields?: FormField[];
     timeoutMs?: number;
+    /** 本次请求的标识，用于「停止」按 id 取消 */
+    requestId?: string;
   }): Promise<SendResponse>;
+  cancelSend(requestId: string): Promise<boolean>;
   pickFile(options?: { title?: string; extensions?: string[] }): Promise<{
     path: string;
     name: string;

@@ -39,6 +39,7 @@ export function installTauriBridge(): void {
     deleteRequest: (id) => invoke('delete_request', { id }),
     getRequest: (id) => invoke('get_request', { id }),
     sendRequest: (payload) => invoke('send_request', { payload }),
+    cancelSend: (requestId) => invoke('cancel_send', { requestId }),
     pickFile: (options) =>
       invoke('pick_file', {
         title: options?.title,

@@ -1,10 +1,13 @@
 use crate::model::{now_ms, SendResponse};
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const MAX_BODY: u64 = 50 * 1024 * 1024;
 const PREVIEW_LIMIT: usize = 2 * 1024 * 1024;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const CANCELLED: &str = "请求已取消";
 
 /// 解码 %XX 与 +（Content-Disposition 与路径里常见）
 fn percent_decode(input: &str) -> String {
@@ -207,7 +210,64 @@ fn image_preview(mime: &str, bytes: &[u8]) -> Option<String> {
     Some(format!("data:{ct};base64,{encoded}"))
 }
 
-fn build_response(resp: ureq::Response, started: Instant, url: &str) -> SendResponse {
+fn cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.map(|flag| flag.load(Ordering::Relaxed)).unwrap_or(false)
+}
+
+/// 分片读取时遇到系统信号打断（EINTR）继续读即可
+fn is_read_retry(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::Interrupted
+}
+
+/// 读响应体：带取消令牌时按小块读，每块之后检查是否被取消（长请求能及时停下来）；
+/// 没有取消令牌时沿用一次读完 + 既有超时逻辑。
+fn read_body(resp: ureq::Response, cancel: Option<&AtomicBool>) -> Result<(Vec<u8>, bool), String> {
+    let mut reader = resp.into_reader();
+    let mut bytes: Vec<u8> = Vec::new();
+    if cancel.is_none() {
+        if let Err(err) = reader.take(MAX_BODY + 1).read_to_end(&mut bytes) {
+            return Err(format!("读取响应失败: {err}"));
+        }
+        let truncated = bytes.len() as u64 > MAX_BODY;
+        if truncated {
+            bytes.truncate(MAX_BODY as usize);
+        }
+        return Ok((bytes, truncated));
+    }
+
+    let mut buf = [0u8; 32 * 1024];
+    let mut truncated = false;
+    loop {
+        if cancelled(cancel) {
+            return Err(CANCELLED.to_string());
+        }
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                bytes.extend_from_slice(&buf[..n]);
+                if bytes.len() as u64 > MAX_BODY {
+                    truncated = true;
+                    break;
+                }
+            }
+            Err(err) if is_read_retry(&err) => {
+                continue
+            }
+            Err(err) => return Err(format!("读取响应失败: {err}")),
+        }
+    }
+    if truncated {
+        bytes.truncate(MAX_BODY as usize);
+    }
+    Ok((bytes, truncated))
+}
+
+fn build_response(
+    resp: ureq::Response,
+    started: Instant,
+    url: &str,
+    cancel: Option<&AtomicBool>,
+) -> SendResponse {
     let status = resp.status();
     let status_text = resp.status_text().to_string();
     let mut headers: BTreeMap<String, String> = BTreeMap::new();
@@ -228,21 +288,12 @@ fn build_response(resp: ureq::Response, started: Instant, url: &str) -> SendResp
         .trim()
         .to_string();
 
-    let mut bytes: Vec<u8> = Vec::new();
-    if let Err(err) = resp
-        .into_reader()
-        .take(MAX_BODY + 1)
-        .read_to_end(&mut bytes)
-    {
-        return SendResponse::failure(
-            format!("读取响应失败: {err}"),
-            started.elapsed().as_millis() as u64,
-        );
-    }
-    let truncated = bytes.len() as u64 > MAX_BODY;
-    if truncated {
-        bytes.truncate(MAX_BODY as usize);
-    }
+    let (bytes, truncated) = match read_body(resp, cancel) {
+        Ok(value) => value,
+        Err(err) => {
+            return SendResponse::failure(err, started.elapsed().as_millis() as u64);
+        }
+    };
     let size = bytes.len();
     let time_ms = started.elapsed().as_millis() as u64;
     let ok = (200..400).contains(&status);
@@ -376,12 +427,30 @@ fn build_multipart(parts: &[FormPart]) -> Result<(String, Vec<u8>), String> {
     Ok((boundary, payload))
 }
 
+/// 手动发送的 Agent：不设总超时与读超时（慢接口照样能等），只保留 15s 连接超时，
+/// 由「停止」按钮中断。非手动路径（压测、REST 接口）沿用原来的整体超时。
+fn build_agent(timeout_ms: Option<u64>, cancellable: bool) -> ureq::Agent {
+    let mut builder = ureq::AgentBuilder::new();
+    if cancellable {
+        // 不设整体 / 读超时：慢接口照样能等，由「停止」按钮中断
+        builder = builder.timeout_connect(CONNECT_TIMEOUT);
+        if let Some(ms) = timeout_ms {
+            builder = builder.timeout(Duration::from_millis(ms.clamp(1_000, 3_600_000)));
+        }
+    } else {
+        let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000).clamp(1_000, 300_000));
+        builder = builder.timeout(timeout);
+    }
+    builder.build()
+}
+
 fn send_bytes(
     method: &str,
     url: &str,
     mut headers: BTreeMap<String, String>,
     payload: Vec<u8>,
     timeout_ms: Option<u64>,
+    cancel: Option<&AtomicBool>,
 ) -> SendResponse {
     let started = Instant::now();
     if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -390,8 +459,10 @@ fn send_bytes(
             0,
         );
     }
-    let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000).clamp(1_000, 300_000));
-    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+    if cancelled(cancel) {
+        return SendResponse::failure(CANCELLED, 0);
+    }
+    let agent = build_agent(timeout_ms, cancel.is_some());
     let mut request = agent.request(method, url);
     let keys: Vec<String> = headers.keys().cloned().collect();
     for key in keys {
@@ -400,9 +471,16 @@ fn send_bytes(
         }
     }
     match request.send_bytes(&payload) {
-        Ok(resp) => build_response(resp, started, url),
-        Err(ureq::Error::Status(_code, resp)) => build_response(resp, started, url),
-        Err(err) => SendResponse::failure(err.to_string(), started.elapsed().as_millis() as u64),
+        Ok(resp) => build_response(resp, started, url, cancel),
+        Err(ureq::Error::Status(_code, resp)) => build_response(resp, started, url, cancel),
+        Err(err) => SendResponse::failure(
+            if cancelled(cancel) {
+                CANCELLED.to_string()
+            } else {
+                err.to_string()
+            },
+            started.elapsed().as_millis() as u64,
+        ),
     }
 }
 
@@ -414,7 +492,7 @@ pub fn execute_raw(
     payload: Vec<u8>,
     timeout_ms: Option<u64>,
 ) -> SendResponse {
-    send_bytes(method, url, headers.clone(), payload, timeout_ms)
+    send_bytes(method, url, headers.clone(), payload, timeout_ms, None)
 }
 
 /// 发送 multipart/form-data 请求（表单字段可包含文件）
@@ -424,6 +502,17 @@ pub fn execute_multipart(
     headers: &BTreeMap<String, String>,
     parts: &[FormPart],
     timeout_ms: Option<u64>,
+) -> SendResponse {
+    execute_multipart_with(method, url, headers, parts, timeout_ms, None)
+}
+
+fn execute_multipart_with(
+    method: &str,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    parts: &[FormPart],
+    timeout_ms: Option<u64>,
+    cancel: Option<&AtomicBool>,
 ) -> SendResponse {
     let (boundary, payload) = match build_multipart(parts) {
         Ok(result) => result,
@@ -440,7 +529,7 @@ pub fn execute_multipart(
         "content-type".to_string(),
         format!("multipart/form-data; boundary={boundary}"),
     );
-    send_bytes(method, url, next, payload, timeout_ms)
+    send_bytes(method, url, next, payload, timeout_ms, cancel)
 }
 
 pub fn execute(
@@ -449,6 +538,41 @@ pub fn execute(
     headers: &BTreeMap<String, String>,
     body: Option<&str>,
     timeout_ms: Option<u64>,
+) -> SendResponse {
+    execute_with(method, url, headers, body, timeout_ms, None)
+}
+
+/// 手动发送：带取消令牌，不设整体超时（由「停止」按钮中断）
+pub fn execute_cancellable(
+    method: &str,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    body: Option<&str>,
+    timeout_ms: Option<u64>,
+    cancel: &AtomicBool,
+) -> SendResponse {
+    execute_with(method, url, headers, body, timeout_ms, Some(cancel))
+}
+
+/// 手动发送 multipart：带取消令牌
+pub fn execute_multipart_cancellable(
+    method: &str,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    parts: &[FormPart],
+    timeout_ms: Option<u64>,
+    cancel: &AtomicBool,
+) -> SendResponse {
+    execute_multipart_with(method, url, headers, parts, timeout_ms, Some(cancel))
+}
+
+fn execute_with(
+    method: &str,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    body: Option<&str>,
+    timeout_ms: Option<u64>,
+    cancel: Option<&AtomicBool>,
 ) -> SendResponse {
     let started = Instant::now();
     let method_upper = method.to_uppercase();
@@ -459,9 +583,11 @@ pub fn execute(
             0,
         );
     }
+    if cancelled(cancel) {
+        return SendResponse::failure(CANCELLED, 0);
+    }
 
-    let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000).clamp(1_000, 300_000));
-    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+    let agent = build_agent(timeout_ms, cancel.is_some());
     let mut request = agent.request(&method_upper, url);
     for (key, value) in headers {
         request = request.set(key, value);
@@ -474,15 +600,21 @@ pub fn execute(
     };
 
     match result {
-        Ok(resp) => build_response(resp, started, url),
-        Err(ureq::Error::Status(_code, resp)) => build_response(resp, started, url),
+        Ok(resp) => build_response(resp, started, url, cancel),
+        Err(ureq::Error::Status(_code, resp)) => build_response(resp, started, url, cancel),
         Err(err) => SendResponse::failure(
             {
-                let text = err.to_string();
-                if text.to_lowercase().contains("timed out") || text.to_lowercase().contains("timeout") {
-                    "请求超时".to_string()
+                if cancelled(cancel) {
+                    CANCELLED.to_string()
                 } else {
-                    text
+                    let text = err.to_string();
+                    if text.to_lowercase().contains("timed out")
+                        || text.to_lowercase().contains("timeout")
+                    {
+                        "请求超时".to_string()
+                    } else {
+                        text
+                    }
                 }
             },
             started.elapsed().as_millis() as u64,

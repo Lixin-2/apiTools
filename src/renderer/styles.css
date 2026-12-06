@@ -716,6 +716,7 @@ body.resizing-row * {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  position: relative;
 }
 
 .req-tabs {
@@ -1979,6 +1980,27 @@ body.resizing-row * {
   font-size: 12.5px;
   gap: 10px;
 }
+/* 发送中的「停止」：放在占位区正中，跟着转圈走 */
+.stop-send {
+  margin-top: 6px;
+  height: 28px;
+  padding: 0 14px;
+  background: transparent;
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent-text);
+}
+.stop-send:hover {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent-text);
+}
+.stop-square {
+  width: 7px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: currentColor;
+  opacity: 0.85;
+}
 
 /* --------------------------------- dialogs --------------------------------- */
 
@@ -2221,7 +2243,7 @@ body.resizing-row * {
 }
 
 .toast {
-  position: fixed;
+  position: absolute;
   bottom: 22px;
   left: 50%;
   transform: translateX(-50%);

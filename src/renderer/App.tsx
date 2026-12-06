@@ -577,6 +577,9 @@ export default function App() {
   }, []);
 
   const bootstrapped = React.useRef(false);
+  /** 每次发送递增：用来丢弃被「停止」或新请求顶掉的旧结果 */
+  const sendTokenRef = React.useRef(0);
+  const inflightRef = React.useRef<{ tabId: string | null; requestId: string } | null>(null);
 
   React.useEffect(() => {
     window.api.getAppInfo().then(setInfo);
@@ -982,11 +985,20 @@ export default function App() {
   const send = async () => {
     if (!draft || sending) return;
     const tabId = activeTabId;
+    const requestId = `send_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const token = (sendTokenRef.current += 1);
+    inflightRef.current = { tabId, requestId };
     patchTab(tabId, { sending: true, response: null });
     try {
-      const result = await window.api.sendRequest(buildRequestPayload(draft));
+      const result = await window.api.sendRequest({
+        ...buildRequestPayload(draft),
+        requestId,
+      });
+      // 已经被停止、或被新的请求顶掉：丢弃这次结果
+      if (sendTokenRef.current !== token) return;
       patchTab(tabId, { response: result });
     } catch (error: any) {
+      if (sendTokenRef.current !== token) return;
       patchTab(tabId, {
         response: {
           ok: false,
@@ -1001,8 +1013,29 @@ export default function App() {
         },
       });
     } finally {
-      patchTab(tabId, { sending: false });
+      if (sendTokenRef.current === token) {
+        inflightRef.current = null;
+        patchTab(tabId, { sending: false });
+      }
     }
+  };
+
+  /** 停止正在进行的请求：界面立刻恢复，Rust 侧按 id 中断读取 */
+  const stopSend = async () => {
+    const inflight = inflightRef.current;
+    sendTokenRef.current += 1;
+    inflightRef.current = null;
+    if (inflight) {
+      patchTab(inflight.tabId, { sending: false });
+      try {
+        await window.api.cancelSend(inflight.requestId);
+      } catch {
+        /* 请求可能已经结束了，忽略 */
+      }
+    } else {
+      patchTab(activeTabId, { sending: false });
+    }
+    setToast('已停止请求');
   };
 
   React.useEffect(() => {
@@ -1238,7 +1271,7 @@ export default function App() {
                 onMouseDown={startResize('editor')}
                 title="拖动调整请求/响应高度"
               />
-              <ResponseView response={response} sending={sending} />
+              <ResponseView response={response} sending={sending} onStop={stopSend} />
             </>
           ) : (
             <div className="welcome">
@@ -1278,6 +1311,7 @@ export default function App() {
               </div>
             </div>
           )}
+          {toast && <div className="toast">{toast}</div>}
         </main>
       </div>
 
@@ -1420,8 +1454,6 @@ export default function App() {
           />
         </Modal>
       )}
-
-      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }

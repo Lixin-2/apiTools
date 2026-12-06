@@ -6,12 +6,11 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'v*'
     branches:
       - main
     paths:
-      # 打 tag 或版本号变化都会构建发布
+      # 只认版本号：tauri.conf.json 里的 version 变了才构建发布。
+      # 打 tag 不再触发构建（tag 由发布流程按版本号自动创建），避免一次发布跑两遍。
       - 'src-tauri/tauri.conf.json'
 
 # 同一时间只允许一个发布流程，避免两次版本变更并发写同一个 release

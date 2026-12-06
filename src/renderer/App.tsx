@@ -346,12 +346,21 @@ export default function App() {
       await update.downloadAndInstall((event: any) => {
         if (event.event === 'Started') {
           total = event.data?.contentLength ?? 0;
+          setUpdateState({
+            status: 'downloading',
+            version: update.version,
+            percent: 0,
+            downloaded: 0,
+            total,
+          });
         } else if (event.event === 'Progress') {
           downloaded += event.data?.chunkLength ?? 0;
           setUpdateState({
             status: 'downloading',
             version: update.version,
             percent: total ? Math.min(99, Math.round((downloaded / total) * 100)) : 0,
+            downloaded,
+            total,
           });
         } else if (event.event === 'Finished') {
           setUpdateState({ status: 'ready', version: update.version });
@@ -1169,6 +1178,11 @@ export default function App() {
             <Icon name="github" size={15} />
           </button>
         </div>
+        {updateState.status === 'downloading' && (
+          <div className={`top-progress ${updateState.total ? '' : 'indeterminate'}`}>
+            <span style={updateState.total ? { width: `${updateState.percent}%` } : undefined} />
+          </div>
+        )}
       </header>
 
       <div className="body">

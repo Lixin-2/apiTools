@@ -1,12 +1,12 @@
 import React from 'react';
 import { Modal } from './Dialogs';
-import { Icon } from './ui';
+import { formatBytes, Icon } from './ui';
 
 export type UpdateState =
   | { status: 'checking' }
   | { status: 'latest'; current: string }
   | { status: 'available'; version: string; current: string; notes: string }
-  | { status: 'downloading'; version: string; percent: number }
+  | { status: 'downloading'; version: string; percent: number; downloaded?: number; total?: number }
   | { status: 'ready'; version: string }
   | { status: 'error'; message: string };
 
@@ -210,10 +210,13 @@ export default function UpdateCenter({
           {state.status === 'downloading' && (
             <>
               <p className="update-line">
-                正在下载 {state.version} · {state.percent}%
+                正在下载 {state.version}
+                {state.total ? ` · ${state.percent}%` : ''}
+                {state.downloaded ? ` · ${formatBytes(state.downloaded)}` : ''}
+                {state.total ? ` / ${formatBytes(state.total)}` : ''}
               </p>
-              <div className="update-bar">
-                <span style={{ width: `${state.percent}%` }} />
+              <div className={`update-bar ${state.total ? '' : 'indeterminate'}`}>
+                <span style={state.total ? { width: `${state.percent}%` } : undefined} />
               </div>
               <p className="help">下载完成后会自动重启应用。</p>
             </>

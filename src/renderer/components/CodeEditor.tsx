@@ -390,19 +390,33 @@ function ensureSyntaxTreeSafe(view: EditorView) {
   ensureSyntaxTree(view.state, view.state.doc.length, 1500);
 }
 
+/** 找到 scrollTop 的原生 getter/setter（通常挂在 Element.prototype 上） */
+function scrollTopAccessors(element: Element) {
+  let proto = Object.getPrototypeOf(element) as object | null;
+  while (proto) {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, 'scrollTop');
+    if (descriptor?.get && descriptor?.set) {
+      return descriptor as { get: () => number; set: (value: number) => void };
+    }
+    proto = Object.getPrototypeOf(proto);
+  }
+  return null;
+}
+
 /**
  * 点击（按下与抬起之间基本没移动）应该只放一个光标，不应该改滚动位置，也不该变成选区。
  * 但 CodeMirror 在长文档里拖动滚动条后再点击，坐标会按上一次测量的位置去换算，
  * 结果光标被带到别处、甚至从旧位置拉出一个选区。
  *
- * 这里在指针层面兜底，并且**在同一帧内**把滚动推回去：CodeMirror 的校正是下一帧
- * 在 measure 里做的，如果等下一帧再还原，屏幕上会先看到一次抖动。所以点击后短暂
- * 锁住滚动位置，在 scroll 事件（绘制之前）里立刻改回去。
+ * 它随后还会在下一帧的 measure 里做一次「滚动锚点校正」，把视图挪一下——那正是
+ * 点击时看到的抖动。事后还原永远慢半帧，所以这里在锁定期内直接接管 scrollTop 的
+ * 写入：凡是与点击位置不符的写入一律落在原地，校正从数据上就不会发生。
  */
 function installClickGuard(view: EditorView) {
   const scroller = view.scrollDOM;
   let origin: { x: number; y: number; top: number; left: number; pos: number } | null = null;
   let lock: { top: number; left: number; until: number } | null = null;
+  const accessors = scrollTopAccessors(scroller);
 
   const applyLock = () => {
     if (!lock) return;
@@ -426,6 +440,21 @@ function installClickGuard(view: EditorView) {
     };
     watchHandle = requestAnimationFrame(tick);
   };
+
+  // 锁定期内接管 scrollTop 写入：CodeMirror 的锚点校正会被挡在事件循环里，不会上屏
+  if (accessors) {
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => accessors.get.call(scroller),
+      set: (value: number) => {
+        if (lock && Math.abs(value - lock.top) > 1) {
+          accessors.set.call(scroller, lock.top);
+          return;
+        }
+        accessors.set.call(scroller, value);
+      },
+    });
+  }
 
   const releaseLock = () => {
     lock = null;
@@ -492,5 +521,6 @@ function installClickGuard(view: EditorView) {
     window.removeEventListener('pointerdown', releaseLock, true);
     window.removeEventListener('wheel', releaseLock, true);
     window.removeEventListener('keydown', releaseLock, true);
+    if (accessors) delete (scroller as unknown as { scrollTop?: number }).scrollTop;
   };
 }

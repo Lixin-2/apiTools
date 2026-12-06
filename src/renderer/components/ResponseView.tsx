@@ -31,6 +31,24 @@ function ResponseView({ response, sending }: Props) {
     setSaveError('');
   }, [response]);
 
+  // ⌘F 搜索响应内容：焦点不在编辑器里（刚发完请求、刚点过响应头的标签）时也能用
+  const canSearch = tab === 'body' && !!response && response.bodyKind !== 'binary';
+  React.useEffect(() => {
+    if (!canSearch) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (event.key.toLowerCase() !== 'f' || event.shiftKey) return;
+      // 已被编辑器自己的 keymap 处理，或正开着弹窗时不抢
+      if (event.defaultPrevented) return;
+      if (document.querySelector('.overlay')) return;
+      if (!editorActions.current) return;
+      event.preventDefault();
+      editorActions.current.openSearch();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canSearch]);
+
   if (sending) {
     return (
       <div className="response">
@@ -135,20 +153,11 @@ function ResponseView({ response, sending }: Props) {
               key={key}
               className={`response-tab ${tab === key ? 'active' : ''}`}
               onClick={() => setTab(key)}
+              title={key === 'body' ? '响应体（⌘F 搜索）' : undefined}
             >
               {label}
             </button>
           ))}
-          {tab === 'body' && response.bodyKind !== 'binary' && (
-            <button
-              className="response-tab"
-              onClick={() => editorActions.current?.openSearch()}
-              title="搜索响应内容（⌘F）"
-            >
-              <Icon name="search" size={11} />
-              搜索
-            </button>
-          )}
           {response.bodyKind === 'json' && tab === 'body' && (
             <>
               <button className="response-tab" onClick={() => editorActions.current?.foldAll()}>

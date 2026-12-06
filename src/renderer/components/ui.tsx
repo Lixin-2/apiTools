@@ -330,6 +330,7 @@ export function Select({
         className="select-trigger"
         style={color ? { color } : undefined}
         onClick={() => (open ? setOpen(false) : openMenu())}
+        title={current?.label ?? value}
       >
         {icon && <span className="select-icon">{icon}</span>}
         <span className="select-value">{current?.label ?? value}</span>
@@ -359,6 +360,7 @@ export function Select({
                   setOpen(false);
                 }}
                 style={option.color ? { color: option.color } : undefined}
+                title={option.label}
               >
                 <span>{option.label}</span>
                 {option.value === value && <Icon name="check" size={12} />}

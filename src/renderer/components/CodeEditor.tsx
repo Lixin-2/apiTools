@@ -6,6 +6,7 @@ import {
   EditorView,
   keymap,
   placeholder as placeholderExt,
+  type ViewUpdate,
 } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { json } from '@codemirror/lang-json';
@@ -233,6 +234,7 @@ export default function CodeEditor({
           placeholder ? placeholderExt(placeholder) : [],
           EditorView.updateListener.of((update) => {
             if (update.docChanged) onChangeRef.current?.(update.state.doc.toString());
+            keepScrollOnPointerSelect(update);
           }),
         ],
       }),
@@ -386,4 +388,30 @@ export default function CodeEditor({
 /** 首次挂载后强制解析语法树，保证折叠按钮立刻可用 */
 function ensureSyntaxTreeSafe(view: EditorView) {
   ensureSyntaxTree(view.state, view.state.doc.length, 1500);
+}
+
+/**
+ * 点击文本只应该移动光标，不应该改变滚动位置。
+ * CodeMirror 计算滚动锚点时用的是上一次测量到的偏移量，拖动滚动条后紧接着点一下，
+ * 它会按旧偏移量把视图拽回拖动前的位置（表现就是「一点就跳回去」）。
+ * 这里在选区落在可视区内、且事务本身没要求滚动时，把滚动位置还回去。
+ */
+function keepScrollOnPointerSelect(update: ViewUpdate) {
+  if (!update.selectionSet || update.docChanged) return;
+  if (update.transactions.some((transaction) => transaction.scrollIntoView)) return;
+  const view = update.view;
+  const selection = update.state.selection.main;
+  // 只处理「单点一下放置光标」：拖选时浏览器会在边缘自动滚动，不能干预
+  if (!selection.empty) return;
+  const head = selection.head;
+  if (head < view.viewport.from || head > view.viewport.to) return;
+  const scroller = view.scrollDOM;
+  const top = scroller.scrollTop;
+  const left = scroller.scrollLeft;
+  const restore = () => {
+    if (Math.abs(scroller.scrollTop - top) > 1) scroller.scrollTop = top;
+    if (Math.abs(scroller.scrollLeft - left) > 1) scroller.scrollLeft = left;
+  };
+  requestAnimationFrame(restore);
+  window.setTimeout(restore, 70);
 }

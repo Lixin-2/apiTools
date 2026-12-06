@@ -393,14 +393,50 @@ function ensureSyntaxTreeSafe(view: EditorView) {
 /**
  * 点击（按下与抬起之间基本没移动）应该只放一个光标，不应该改滚动位置，也不该变成选区。
  * 但 CodeMirror 在长文档里拖动滚动条后再点击，坐标会按上一次测量的位置去换算，
- * 结果光标被带到别处、甚至从旧位置拉出一个选区。这里在指针层面兜底：
- * 记录按下瞬间的位置和滚动偏移，抬起时若判定为「点击」就把两者还原。
+ * 结果光标被带到别处、甚至从旧位置拉出一个选区。
+ *
+ * 这里在指针层面兜底，并且**在同一帧内**把滚动推回去：CodeMirror 的校正是下一帧
+ * 在 measure 里做的，如果等下一帧再还原，屏幕上会先看到一次抖动。所以点击后短暂
+ * 锁住滚动位置，在 scroll 事件（绘制之前）里立刻改回去。
  */
 function installClickGuard(view: EditorView) {
   const scroller = view.scrollDOM;
   let origin: { x: number; y: number; top: number; left: number; pos: number } | null = null;
+  let lock: { top: number; left: number; until: number } | null = null;
+
+  const applyLock = () => {
+    if (!lock) return;
+    if (Date.now() > lock.until) {
+      lock = null;
+      return;
+    }
+    if (Math.abs(scroller.scrollTop - lock.top) > 1) scroller.scrollTop = lock.top;
+    if (Math.abs(scroller.scrollLeft - lock.left) > 1) scroller.scrollLeft = lock.left;
+  };
+
+  /** 点击后开一小段「逐帧看守」：每帧都检查一次，CodeMirror 的校正来不及被画出来 */
+  let watchHandle = 0;
+  const armLock = (top: number, left: number) => {
+    lock = { top, left, until: Date.now() + 600 };
+    if (watchHandle) cancelAnimationFrame(watchHandle);
+    const tick = () => {
+      watchHandle = 0;
+      applyLock();
+      if (lock) watchHandle = requestAnimationFrame(tick);
+    };
+    watchHandle = requestAnimationFrame(tick);
+  };
+
+  const releaseLock = () => {
+    lock = null;
+    if (watchHandle) {
+      cancelAnimationFrame(watchHandle);
+      watchHandle = 0;
+    }
+  };
 
   const onMouseDown = (event: MouseEvent) => {
+    lock = null;
     // 只接管单次左键点击：双击/三击选词、shift/alt 扩选都不动
     if (event.button !== 0 || event.detail > 1 || event.shiftKey || event.altKey) {
       origin = null;
@@ -426,26 +462,35 @@ function installClickGuard(view: EditorView) {
     // 移动超过几个像素就是拖选或拖拽，交给 CodeMirror 自己处理
     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
 
-    const restore = () => {
-      if (Math.abs(scroller.scrollTop - start.top) > 1) scroller.scrollTop = start.top;
-      if (Math.abs(scroller.scrollLeft - start.left) > 1) scroller.scrollLeft = start.left;
-      const selection = view.state.selection.main;
-      if (!selection.empty || selection.head !== start.pos) {
-        view.dispatch({ selection: { anchor: start.pos } });
-      }
-    };
-
-    // CodeMirror 的选区同步、滚动校正可能落在这一帧或稍后，多做几次幂等还原
-    restore();
-    requestAnimationFrame(restore);
-    window.setTimeout(restore, 60);
+    const selection = view.state.selection.main;
+    if (!selection.empty || selection.head !== start.pos) {
+      view.dispatch({ selection: { anchor: start.pos } });
+    }
+    if (
+      Math.abs(scroller.scrollTop - start.top) > 1 ||
+      Math.abs(scroller.scrollLeft - start.left) > 1
+    ) {
+      scroller.scrollTop = start.top;
+      scroller.scrollLeft = start.left;
+    }
+    // 锁一小会儿：挡住 CodeMirror 这一帧之后才执行的锚点校正
+    armLock(start.top, start.left);
   };
 
+  scroller.addEventListener('scroll', applyLock, { passive: true });
   // 用捕获阶段：必须在 CodeMirror 自己的 mousedown 之前记下「点击前」的滚动位置和坐标位置
   view.contentDOM.addEventListener('mousedown', onMouseDown, true);
   window.addEventListener('mouseup', onMouseUp, true);
+  // 用户开始新的操作（拖滚动条、滚轮、按键）就释放锁，别跟正常滚动打架
+  window.addEventListener('pointerdown', releaseLock, true);
+  window.addEventListener('wheel', releaseLock, { passive: true, capture: true });
+  window.addEventListener('keydown', releaseLock, true);
   return () => {
+    scroller.removeEventListener('scroll', applyLock);
     view.contentDOM.removeEventListener('mousedown', onMouseDown, true);
     window.removeEventListener('mouseup', onMouseUp, true);
+    window.removeEventListener('pointerdown', releaseLock, true);
+    window.removeEventListener('wheel', releaseLock, true);
+    window.removeEventListener('keydown', releaseLock, true);
   };
 }

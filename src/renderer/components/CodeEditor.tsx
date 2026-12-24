@@ -276,6 +276,7 @@ export default function CodeEditor({
     const model = monaco.editor.createModel(value, modelLanguage);
     const editor = monaco.editor.create(host, {
       model,
+      placeholder,
       theme: currentTheme(),
       readOnly,
       automaticLayout: false,
@@ -404,18 +405,15 @@ export default function CodeEditor({
   React.useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
-    editor.updateOptions({ readOnly, renderLineHighlight: readOnly ? 'none' : 'line' });
-  }, [readOnly]);
+    editor.updateOptions({ placeholder: placeholder ?? '', readOnly, renderLineHighlight: readOnly ? 'none' : 'line' });
+  }, [placeholder, readOnly]);
 
   React.useEffect(() => {
     if (searchOpen) runSearch(query);
   }, [query, searchOpen, runSearch]);
 
-  const empty = !value;
-
   return (
     <div className={`code-editor ${className}`} ref={hostRef}>
-      {empty && placeholder && <div className="code-placeholder">{placeholder}</div>}
       {searchOpen && (
         <div className="editor-find">
           <Icon name="search" size={11} />

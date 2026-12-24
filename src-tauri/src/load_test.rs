@@ -225,6 +225,27 @@ struct Metrics {
     slowest: Vec<SlowRequest>,
 }
 
+fn classify_error(message: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    let category = if lower.contains("timed out") || lower.contains("timeout") || message == "请求超时" {
+        "超时"
+    } else if lower.contains("connection refused") {
+        "连接被拒绝"
+    } else if lower.contains("connect") {
+        "连接失败"
+    } else {
+        let leaf = message.rsplit(": ").next().unwrap_or(message).trim();
+        return if leaf.is_empty() { message } else { leaf }.chars().take(48).collect();
+    };
+    // 保留操作系统错误号便于区分端口耗尽、连接重置等原因。不要把 URL / 查询参数放进分组键。
+    if let Some((_, suffix)) = lower.rsplit_once("(os error ") {
+        if let Some(code) = suffix.strip_suffix(')').and_then(|n| n.parse::<i32>().ok()) {
+            return format!("{category} (os error {code})");
+        }
+    }
+    category.to_string()
+}
+
 impl Metrics {
     fn new() -> Self {
         Metrics {
@@ -262,18 +283,7 @@ impl Metrics {
         };
         *self.status_classes.entry(class.to_string()).or_insert(0) += 1;
         if let Some(message) = &error {
-            let key = if message.contains("timed out") || message.contains("timeout") {
-                "超时".to_string()
-            } else if message.contains("Connection refused") {
-                "连接被拒绝".to_string()
-            } else if message.contains("connect") || message.contains("Connection") {
-                "连接失败".to_string()
-            } else {
-                // 去掉 "url: Network Error: xxx" 这类前缀，只保留原因
-                let reason = message.rsplit(": ").next().unwrap_or(message.as_str()).trim();
-                let reason = if reason.is_empty() { message.as_str() } else { reason };
-                reason.chars().take(48).collect::<String>()
-            };
+            let key = classify_error(message);
             *self.errors.entry(key).or_insert(0) += 1;
         }
         let bucket = (ms.min(HISTOGRAM_MAX_MS as u64)) as usize;
@@ -467,8 +477,10 @@ pub async fn run(
     let (headers, body, parts) = request_parts(&config);
     let config = Arc::new(config);
 
+    let agent = http_client::load_test_agent(config.timeout_ms, concurrency);
     let mut handles = Vec::new();
     for index in 0..concurrency {
+        let worker_agent = agent.clone();
         let worker_stop = stop.clone();
         let worker_sent = sent.clone();
         let worker_metrics = metrics.clone();
@@ -542,22 +554,11 @@ pub async fn run(
                 };
                 let payload = payload.map(|bytes| substitute_bytes(bytes, vars));
                 let parts = worker_parts.clone();
-                let timeout = worker_config.timeout_ms;
+                let agent = worker_agent.clone();
 
                 let begin = Instant::now();
                 let result = tokio::task::spawn_blocking(move || {
-                    if !parts.is_empty() {
-                        http_client::execute_multipart(&method, &url, &headers, &parts, timeout)
-                    } else {
-                        match payload {
-                            Some(bytes) => {
-                                http_client::execute_raw(&method, &url, &headers, bytes, timeout)
-                            }
-                            None => {
-                                http_client::execute(&method, &url, &headers, None, timeout)
-                            }
-                        }
-                    }
+                    http_client::execute_load(&agent, &method, &url, &headers, payload, &parts)
                 })
                 .await;
 
@@ -665,4 +666,17 @@ pub fn validate(config: &LoadTestConfig) -> Result<(), String> {
         return Err("压测时长最多 10 分钟".to_string());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::classify_error;
+
+    #[test]
+    fn transport_errors_keep_os_code_without_url() {
+        assert_eq!(classify_error("http://example.test/?secret=x: Connection Failed: Can't assign requested address (os error 49)"), "连接失败 (os error 49)");
+        assert_eq!(classify_error("Connection refused (os error 61)"), "连接被拒绝 (os error 61)");
+        assert_eq!(classify_error("请求超时"), "超时");
+        assert_eq!(classify_error("connection failed"), "连接失败");
+    }
 }

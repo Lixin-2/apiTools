@@ -2631,18 +2631,10 @@ body.resizing-row * {
   border-radius: 2px;
 }
 
-.code-placeholder {
-  position: absolute;
-  top: 10px;
-  left: 44px;
-  right: 12px;
-  z-index: 1;
-  pointer-events: none;
+/* 位置和行高由 Monaco 根据 gutter / 折叠栏动态计算；保留多行 JSON 的缩进。 */
+.code-editor .monaco-editor .editorPlaceholder {
+  white-space: pre;
   color: var(--text-faint);
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.7;
-  white-space: pre-wrap;
 }
 
 /* ------------------------------- context menu ------------------------------ */

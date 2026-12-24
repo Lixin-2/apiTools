@@ -429,7 +429,7 @@ fn build_multipart(parts: &[FormPart]) -> Result<(String, Vec<u8>), String> {
 
 /// 手动发送的 Agent：不设总超时与读超时（慢接口照样能等），只保留 15s 连接超时，
 /// 由「停止」按钮中断。非手动路径（压测、REST 接口）沿用原来的整体超时。
-fn build_agent(timeout_ms: Option<u64>, cancellable: bool) -> ureq::Agent {
+fn agent_builder(timeout_ms: Option<u64>, cancellable: bool) -> ureq::AgentBuilder {
     let mut builder = ureq::AgentBuilder::new();
     if cancellable {
         // 不设整体 / 读超时：慢接口照样能等，由「停止」按钮中断
@@ -441,15 +441,23 @@ fn build_agent(timeout_ms: Option<u64>, cancellable: bool) -> ureq::Agent {
         let timeout = Duration::from_millis(timeout_ms.unwrap_or(30_000).clamp(1_000, 300_000));
         builder = builder.timeout(timeout);
     }
-    builder.build()
+    builder
+}
+
+/// 每轮拥有独立连接池；所有 worker 的克隆都指向同一个池。手动发送等入口不共享它。
+pub fn load_test_agent(timeout_ms: Option<u64>, concurrency: usize) -> ureq::Agent {
+    agent_builder(timeout_ms, false)
+        .max_idle_connections(concurrency)
+        .max_idle_connections_per_host(concurrency)
+        .build()
 }
 
 fn send_bytes(
+    agent: &ureq::Agent,
     method: &str,
     url: &str,
     mut headers: BTreeMap<String, String>,
     payload: Vec<u8>,
-    timeout_ms: Option<u64>,
     cancel: Option<&AtomicBool>,
 ) -> SendResponse {
     let started = Instant::now();
@@ -462,7 +470,6 @@ fn send_bytes(
     if cancelled(cancel) {
         return SendResponse::failure(CANCELLED, 0);
     }
-    let agent = build_agent(timeout_ms, cancel.is_some());
     let mut request = agent.request(method, url);
     let keys: Vec<String> = headers.keys().cloned().collect();
     for key in keys {
@@ -484,34 +491,30 @@ fn send_bytes(
     }
 }
 
-/// 发送原始字节请求体（压测报文池使用）
-pub fn execute_raw(
+/// 保留原来的 body / 表单编码和响应读取，只把连接池的生命周期提升到整轮压测。
+pub fn execute_load(
+    agent: &ureq::Agent,
     method: &str,
     url: &str,
     headers: &BTreeMap<String, String>,
-    payload: Vec<u8>,
-    timeout_ms: Option<u64>,
-) -> SendResponse {
-    send_bytes(method, url, headers.clone(), payload, timeout_ms, None)
-}
-
-/// 发送 multipart/form-data 请求（表单字段可包含文件）
-pub fn execute_multipart(
-    method: &str,
-    url: &str,
-    headers: &BTreeMap<String, String>,
+    payload: Option<Vec<u8>>,
     parts: &[FormPart],
-    timeout_ms: Option<u64>,
 ) -> SendResponse {
-    execute_multipart_with(method, url, headers, parts, timeout_ms, None)
+    if !parts.is_empty() {
+        execute_multipart_with(agent, method, url, headers, parts, None)
+    } else if let Some(bytes) = payload {
+        send_bytes(agent, method, url, headers.clone(), bytes, None)
+    } else {
+        execute_with(agent, method, url, headers, None, None)
+    }
 }
 
 fn execute_multipart_with(
+    agent: &ureq::Agent,
     method: &str,
     url: &str,
     headers: &BTreeMap<String, String>,
     parts: &[FormPart],
-    timeout_ms: Option<u64>,
     cancel: Option<&AtomicBool>,
 ) -> SendResponse {
     let (boundary, payload) = match build_multipart(parts) {
@@ -529,7 +532,7 @@ fn execute_multipart_with(
         "content-type".to_string(),
         format!("multipart/form-data; boundary={boundary}"),
     );
-    send_bytes(method, url, next, payload, timeout_ms, cancel)
+    send_bytes(agent, method, url, next, payload, cancel)
 }
 
 pub fn execute(
@@ -539,7 +542,8 @@ pub fn execute(
     body: Option<&str>,
     timeout_ms: Option<u64>,
 ) -> SendResponse {
-    execute_with(method, url, headers, body, timeout_ms, None)
+    let agent = agent_builder(timeout_ms, false).build();
+    execute_with(&agent, method, url, headers, body, None)
 }
 
 /// 手动发送：带取消令牌，不设整体超时（由「停止」按钮中断）
@@ -551,7 +555,8 @@ pub fn execute_cancellable(
     timeout_ms: Option<u64>,
     cancel: &AtomicBool,
 ) -> SendResponse {
-    execute_with(method, url, headers, body, timeout_ms, Some(cancel))
+    let agent = agent_builder(timeout_ms, true).build();
+    execute_with(&agent, method, url, headers, body, Some(cancel))
 }
 
 /// 手动发送 multipart：带取消令牌
@@ -563,15 +568,16 @@ pub fn execute_multipart_cancellable(
     timeout_ms: Option<u64>,
     cancel: &AtomicBool,
 ) -> SendResponse {
-    execute_multipart_with(method, url, headers, parts, timeout_ms, Some(cancel))
+    let agent = agent_builder(timeout_ms, true).build();
+    execute_multipart_with(&agent, method, url, headers, parts, Some(cancel))
 }
 
 fn execute_with(
+    agent: &ureq::Agent,
     method: &str,
     url: &str,
     headers: &BTreeMap<String, String>,
     body: Option<&str>,
-    timeout_ms: Option<u64>,
     cancel: Option<&AtomicBool>,
 ) -> SendResponse {
     let started = Instant::now();
@@ -587,7 +593,6 @@ fn execute_with(
         return SendResponse::failure(CANCELLED, 0);
     }
 
-    let agent = build_agent(timeout_ms, cancel.is_some());
     let mut request = agent.request(&method_upper, url);
     for (key, value) in headers {
         request = request.set(key, value);

@@ -1,7 +1,7 @@
 {
   "name": "apitools",
   "private": true,
-  "version": "1.0.16",
+  "version": "1.0.17",
   "description": "本地优先的 API 调试台：接口调试、环境管理、压测与 MCP Agent 一体化",
   "type": "module",
   "scripts": {
@@ -13,7 +13,8 @@
     "dist": "npm run build:mcp && tauri build",
     "mcp": "src-tauri/target/release/apitools-mcp",
     "typecheck": "tsc --noEmit",
-    "dist:mac": "npm run build:mcp && tauri build --target aarch64-apple-darwin",
+    "build:mcp:mac": "cargo build --release --locked --manifest-path src-tauri/Cargo.toml --bin apitools-mcp --target aarch64-apple-darwin && node scripts/copy-mcp.mjs aarch64-apple-darwin",
+    "dist:mac": "npm run build:mcp:mac && tauri build --target aarch64-apple-darwin",
     "dist:win": "npm run build:mcp && tauri build --target x86_64-pc-windows-msvc"
   },
   "dependencies": {

@@ -24,7 +24,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          # ARM64 Runner 容量不足时仍可在 Intel macOS 上使用 Xcode/Rust 交叉编译。
+          - os: macos-26-intel
             artifact: apitools-macos
             build: npm run dist:mac
             paths: |
@@ -87,6 +88,26 @@ jobs:
           CI: true
           TAURI_SIGNING_PRIVATE_KEY: ${{ runner.temp }}/signing.key
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Verify macOS arm64 bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app=src-tauri/target/aarch64-apple-darwin/release/bundle/macos/apiTools.app
+          for binary in "$app/Contents/MacOS/apitools" "$app/Contents/MacOS/apitools-mcp" "$app/Contents/Resources/binaries/apitools-mcp"; do
+            test -x "$binary"
+            arch=$(lipo -archs "$binary")
+            if [ "$arch" != arm64 ]; then
+              echo "::error::非 ARM64 的 macOS 发布产物: $binary ($arch)"
+              exit 1
+            fi
+          done
+          version=$(node -p "require('./package.json').version")
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$version"
+          codesign --verify --deep --strict "$app"
+          hdiutil verify "src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/apiTools_${version}_aarch64.dmg"
+          test -s "$app.tar.gz"
+          test -s "$app.tar.gz.sig"
 
       - name: Zip macOS app bundle
         if: runner.os == 'macOS'

@@ -5,7 +5,14 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const suffix = process.platform === 'win32' ? '.exe' : '';
-const source = path.join(root, 'src-tauri/target/release/apitools-mcp' + suffix);
+// Mac 发布可能在 Intel Runner 上交叉编译，必须复制明确指定 target 的产物，不能回退到宿主架构。
+const targetTriple = process.argv[2];
+if (targetTriple !== undefined && targetTriple !== 'aarch64-apple-darwin') {
+  console.error(`[copy-mcp] 不支持的发布目标: ${targetTriple}`);
+  process.exit(1);
+}
+const releaseDir = path.join(root, 'src-tauri/target', targetTriple ?? '', 'release');
+const source = path.join(releaseDir, 'apitools-mcp' + suffix);
 const targetDir = path.join(root, 'src-tauri/binaries');
 const target = path.join(targetDir, 'apitools-mcp' + suffix);
 
